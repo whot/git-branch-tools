@@ -43,7 +43,7 @@ make_archive_branch_name() {
     local __archived_branch=$2
 
     local normalized_branch=''
-    local readonly year=`date +%Y`
+    local readonly year=$(git log -1 --format=%ad --date="format:%Y" "$branch")
 
     normalize_branch $branch normalized_branch
 
@@ -55,7 +55,8 @@ make_archive_branch_name() {
 # return tag name for $branch and store it in $2
 make_tag() {
     local readonly branch=$1
-    local readonly date=`date +%Y-%m-%d`
+    local readonly date=$(git log -1 --format=%ad --date="format:%Y-%m-%d" "$branch")
+
     local normalized_branch=''
     local __tag=$2
 
