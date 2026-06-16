@@ -1,0 +1,11 @@
+#!/bin/bash
+
+if git remote get-url origin | grep -i "github" > /dev/null; then
+    where=pull
+else
+    where=merge-requests
+fi
+
+remote="origin"
+
+exec git config --add remote.${remote}.fetch "+refs/${where}/*/head:refs/remotes/${remote}/mr/*"
