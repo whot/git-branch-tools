@@ -1,0 +1,8 @@
+#!/bin/bash
+
+branch="main"
+if ! git branch | grep -w "$branch"; then
+    branch="master"
+fi
+
+exec git checkout "$branch"
