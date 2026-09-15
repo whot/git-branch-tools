@@ -1,9 +1,14 @@
-#!/usr/bin/env bash 
+#!/usr/bin/env bash
 #
 # Usage: git sed 's/abc/def/' **/*.c
+
+[ "$1" = "-i" ] && shift
 
 expr=$1
 shift
 
 set -e
-git ls-files -z $@ | xargs -0 sed -i "$expr"
+
+git ls-files -z "$@" | while IFS= read -r -d '' file; do
+    [ ! -L "$file" ] && printf '%s\0' "$file"
+done | xargs -0 -r sed -i "$expr"
