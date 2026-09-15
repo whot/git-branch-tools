@@ -6,6 +6,6 @@ else
     where=merge-requests
 fi
 
-remote="origin"
+remote=${1:-origin}
 
-exec git config --add remote.${remote}.fetch "+refs/${where}/*/head:refs/remotes/${remote}/mr/*"
+exec git config --add remote."${remote}".fetch "+refs/${where}/*/head:refs/remotes/${remote}/mr/*"
