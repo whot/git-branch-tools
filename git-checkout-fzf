@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# git checkout-fzf: fzf-powered git checkout (branch picker)
+set -euo pipefail
+
+branch=$(git for-each-ref --sort=-committerdate refs/heads/ \
+    --format='%(refname:short)|%(committerdate:relative)|%(subject)' |
+  fzf --height=40% --reverse --exit-0 \
+      --delimiter='|' --with-nth=1,2,3 \
+      --preview='git log --oneline --graph --color=always {1} | head -50' \
+      --header='checkout branch' | cut -d'|' -f1)
+
+[[ -n "$branch" ]] && exec git checkout "$branch"
