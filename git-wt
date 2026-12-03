@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+#
+# Creates a new worktree for the current branch, in the parent directory, named
+# after the repo.
+#
+
+branch="$1"
+
+if [[ -z "$branch" ]]; then
+    branch="$(git branch --show-current)"
+fi
+
+remote=""
+upstreams="origin github gitlab"
+for r in $upstreams; do
+    if git remote get-url "$r" &>/dev/null; then
+    	remote="$r"
+	break
+    fi
+done
+
+if [[ -z "$remote" ]]; then
+    # No known remote name matched, fall back to the first remote available
+    remote="$(git remote | head -n1)"
+fi
+
+if [[ -z "$remote" ]]; then
+    echo "Unable to find correct remote" >&2
+    exit 1
+fi
+
+# Bit of a complicated approach because we want this to work in a git worktree
+# where a simple basename isn't good enough
+url="$(git remote get-url "$remote")"
+basename="${url##*/}"
+basename="${basename/.git}"
+
+
+branchname="${branch##*/}"
+
+# If we're currently on the target branch, switch away to main/master first
+# so the worktree can check it out.
+current="$(git branch --show-current)"
+if [[ "$current" == "$branch" ]]; then
+    if git show-ref --verify --quiet refs/heads/main; then
+        default_branch=main
+    elif git show-ref --verify --quiet refs/heads/master; then
+        default_branch=master
+    else
+        echo "Cannot create worktree for the current branch: no main or master branch to switch to" >&2
+        exit 1
+    fi
+    echo "Switching to $default_branch before adding worktree" >&2
+    git switch "$default_branch"
+fi
+
+exec git worktree add "../${basename}-${branchname}" "$branch"
