@@ -1,0 +1,126 @@
+#!/bin/bash
+#
+# Usage:
+#   $ git update-cherry-picks HEAD~20..
+#
+# Fix "cherry picked from commit <sha>" lines to match the shas for the
+# equivalent commits on current main (or master).
+ 
+set -e
+
+usage () {
+  # Prints anything from the first line that is '#\n' to the first empty line
+  sed -n '/^#$/ { :a; n; /^$/q; s/^#[ ]\?//p; ba }' "${BASH_SOURCE[0]}"
+}
+
+if [ $# -ne 1 ]; then
+    usage
+    exit 1
+fi
+
+range="$1"
+# a single commit means "that commit..", i.e. everything after it up to HEAD
+if [[ "$range" != *".."* ]]; then
+    range="$range.."
+fi
+
+main_branch="main"
+if ! git rev-parse --verify --quiet "refs/heads/main" > /dev/null; then
+    main_branch="master"
+fi
+if ! git rev-parse --verify --quiet "refs/heads/$main_branch" > /dev/null; then
+    echo "error: neither main nor master branch exists" >&2
+    exit 1
+fi
+
+if ! git log --format="%H" "$range" > /dev/null 2>&1; then
+    echo "error: invalid commit range: $range" >&2
+    exit 1
+fi
+
+workdir=$(mktemp -d)
+trap 'rm -rf "$workdir"' EXIT
+
+# oldest first so each commit is only rewritten once, in order
+mapfile -t commits < <(git log --reverse --format="%H" "$range")
+
+mapfile -t cherrypick_commits < <(
+    git log --reverse --format="%H" --grep="cherry.?picked from commit [0-9a-f]" \
+        -E "$range"
+)
+
+declare -A rewrite_map   # commit -> old sha
+declare -A new_sha_map   # commit -> new sha
+declare -A subjects      # commit -> subject
+
+for commit in "${cherrypick_commits[@]}"; do
+    body=$(git log -1 --format="%B" "$commit")
+    old_sha=$(echo "$body" | grep -oE 'cherry.?picked from commit [0-9a-f]+' | grep -oE '[0-9a-f]+$' | head -1) || true
+
+    # already valid, sha is on main/master
+    if git merge-base --is-ancestor "$old_sha" "$main_branch" 2>/dev/null; then
+        continue
+    fi
+
+    # the sha the main_branch was cherry-picked from no longer exists on
+    # main/master, search for the subject there
+    subject=$(git log -1 --format="%s" "$old_sha" 2>/dev/null) || true
+    if [ -z "$subject" ]; then
+        echo "MISSING COMMIT: ${old_sha:0:12} does not exist anywhere: ${commit:0:12} \"$(git log -1 --format=%s "$commit")\"" >&2
+        continue
+    fi
+
+    # exact subject match, avoiding regex metacharacters in the subject
+    # LC_ALL=C so awk compares bytes instead of choking on subjects
+    # that are not valid UTF-8 in the current locale
+    new_sha=$(git log --format="%H %s" "$main_branch" | LC_ALL=C awk -v s="$subject" '
+        index($0, " ") == 41 && substr($0, 42) == s { print substr($0, 1, 40); exit }')
+    if [ -z "$new_sha" ]; then
+        echo "UNMERGED COMMIT: no commit with subject \"$subject\" on $main_branch (cherry-pick from ${old_sha:0:12})" >&2
+        continue
+    fi
+
+    rewrite_map[$commit]=$old_sha
+    new_sha_map[$commit]=$new_sha
+    subjects[$commit]="$subject"
+done
+
+if [ ${#rewrite_map[@]} -eq 0 ]; then
+    echo "Nothing to rewrite."
+    exit 0
+fi
+
+echo "Proposed rewrites:"
+echo
+for commit in "${commits[@]}"; do
+    [ -n "${rewrite_map[$commit]:-}" ] || continue
+    printf '%s\t%s → %s  %s\n' "$commit" "${rewrite_map[$commit]}" "${new_sha_map[$commit]}" "${subjects[$commit]}"
+done
+echo
+read -r -p "Rewrite these commits? [yN] " answer || true
+case "$answer" in
+    y|Y|yes|YES)
+        ;;
+    *)
+        echo "Aborted."
+        exit 1
+        ;;
+esac
+
+# rewrite the messages in order with git-filter-branch (msg-filter runs
+# oldest-first)
+cat > "$workdir/rewrite.sh" <<EOF
+#!/bin/bash
+source "$workdir/maps.sh"
+commit="\$GIT_COMMIT"
+if [ -n "\${rewrite_map[\$commit]:-}" ]; then
+    sed -e "s/\${rewrite_map[\$commit]}/\${new_sha_map[\$commit]}/g"
+else
+    cat
+fi
+EOF
+chmod +x "$workdir/rewrite.sh"
+declare -p rewrite_map new_sha_map > "$workdir/maps.sh"
+
+FILTER_BRANCH_SQUELCH_WARNING=1 \
+    git filter-branch -f --msg-filter "\"$workdir/rewrite.sh\"" -- "$range"
